@@ -1,0 +1,1062 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  ADMIN           // Full platform access
+  RECRUITER       // Can manage jobs, candidates, applications
+  INTERVIEWER     // Can conduct interviews, view candidates
+  MEMBER          // Basic team member
+}
+
+enum JobStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  CLOSED
+  ARCHIVED
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  TEMPORARY
+}
+
+enum JobLocationType {
+  REMOTE
+  HYBRID
+  ONSITE
+}
+
+enum ApplicationStatus {
+  APPLIED
+  SCREENING
+  ASSESSMENT
+  INTERVIEW
+  OFFER
+  HIRED
+  REJECTED
+  WITHDRAWN
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum InterviewType {
+  PHONE_SCREEN
+  TECHNICAL
+  BEHAVIORAL
+  SYSTEM_DESIGN
+  CULTURAL_FIT
+  FINAL
+  HR_ROUND
+}
+
+enum AssessmentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuestionType {
+  MCQ
+  CODING
+  TEXT
+}
+
+enum CodingLanguage {
+  JAVASCRIPT
+  TYPESCRIPT
+  PYTHON
+  JAVA
+  CPP
+  CSHARP
+  GO
+  RUST
+  RUBY
+  PHP
+}
+
+enum SubmissionStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  SUBMITTED
+  EVALUATED
+  EXPIRED
+}
+
+enum ProctoringEventType {
+  FACE_NOT_DETECTED
+  MULTIPLE_FACES
+  TAB_SWITCH
+  COPY_PASTE
+  SUSPICIOUS_ACTIVITY
+  EXTERNAL_ASSISTANCE
+}
+
+enum ProctoringStatus {
+  CLEAR
+  WARNING
+  ALERT
+}
+
+enum ActivityType {
+  APPLICATION_CREATED
+  APPLICATION_STATUS_CHANGED
+  INTERVIEW_SCHEDULED
+  INTERVIEW_COMPLETED
+  ASSESSMENT_ASSIGNED
+  ASSESSMENT_SUBMITTED
+  NOTE_ADDED
+  EMAIL_SENT
+  CANDIDATE_MOVED
+  OFFER_SENT
+}
+
+enum NotificationType {
+  APPLICATION
+  INTERVIEW
+  ASSESSMENT
+  OFFER
+  SYSTEM
+}
+
+enum IntegrationType {
+  EMAIL
+  CALENDAR
+  VIDEO_MEETING
+  ATS
+  SLACK
+  TEAMS
+}
+
+// ============================================================================
+// CORE ENTITIES
+// ============================================================================
+
+model Organization {
+  id          String   @id @default(uuid())
+  name        String
+  slug        String   @unique
+  logo        String?
+  website     String?
+  industry    String?
+  size        String?  // "1-10", "11-50", etc.
+  description String?
+
+  // Contact
+  email       String?
+  phone       String?
+  address     String?
+
+  // Settings
+  settings    Json?    // Organization-level settings
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime? // Soft delete
+
+  // Relations
+  users               User[]
+  jobs                Job[]
+  candidates          Candidate[]
+  assessments         Assessment[]
+  employees           Employee[]
+  integrationConfigs  IntegrationConfig[]
+  activities          Activity[]
+
+  @@index([slug])
+  @@index([deletedAt])
+}
+
+model User {
+  id             String    @id @default(uuid())
+  email          String    @unique
+  password       String
+  name           String
+  firstName      String?
+  lastName       String?
+  role           UserRole  @default(MEMBER)
+
+  // Profile
+  profileImage   String?
+  jobTitle       String?
+  bio            String?
+  phone          String?
+
+  // Organization relation
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id])
+
+  // Status
+  isActive       Boolean   @default(true)
+  lastLoginAt    DateTime?
+  emailVerified  Boolean   @default(false)
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime? // Soft delete
+
+  // Relations
+  interviewsAsInterviewer   Interview[]
+  evaluations               InterviewEvaluation[]
+  notesCreated              Note[]
+  activitiesCreated         Activity[]
+  notificationPreferences   NotificationPreference[]
+
+  @@index([email])
+  @@index([organizationId])
+  @@index([role])
+  @@index([deletedAt])
+}
+
+model Candidate {
+  id             String    @id @default(uuid())
+
+  // Personal Info
+  email          String
+  firstName      String
+  lastName       String
+  phone          String?
+  location       String?
+  profileImage   String?
+
+  // Professional Info
+  currentTitle   String?
+  currentCompany String?
+  experience     Int?      // Years of experience
+  expectedSalary String?
+  noticePeriod   String?
+
+  // Resume & Portfolio
+  resumeUrl      String?
+  portfolioUrl   String?
+  linkedinUrl    String?
+  githubUrl      String?
+
+  // Skills (JSON array for flexibility)
+  skills         Json?     // ["JavaScript", "React", "Node.js"]
+
+  // AI Scores
+  overallScore   Float?    // 0-100
+  technicalScore Float?
+  culturalScore  Float?
+
+  // Source tracking
+  source         String?   // "LinkedIn", "Referral", "Career Site"
+  referredBy     String?
+
+  // Organization relation (multi-tenant)
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime? // Soft delete
+
+  // Relations
+  applications          Application[]
+  assessmentSubmissions AssessmentSubmission[]
+  notes                 Note[]
+  activities            Activity[]
+
+  @@unique([email, organizationId])
+  @@index([email])
+  @@index([organizationId])
+  @@index([overallScore])
+  @@index([deletedAt])
+}
+
+// ============================================================================
+// JOB & APPLICATION
+// ============================================================================
+
+model Job {
+  id          String    @id @default(uuid())
+
+  // Basic Info
+  title       String
+  department  String?
+  description String    @db.Text
+
+  // Job Details
+  type        JobType   @default(FULL_TIME)
+  locationType JobLocationType @default(ONSITE)
+  location    String?
+  experience  String?   // "5+ years"
+  salary      String?   // "$140,000 - $180,000"
+
+  // Requirements & Benefits (JSON for flexibility)
+  requirements Json?    // Array of strings
+  benefits     Json?    // Array of strings
+  skills       Json?    // Array of required skills
+
+  // Status & Dates
+  status      JobStatus @default(DRAFT)
+  postedAt    DateTime?
+  closingDate DateTime?
+
+  // Assignment
+  recruiterId String?   // Primary recruiter
+  hiringManagerId String?
+
+  // Metadata
+  views       Int       @default(0)
+  applications Int      @default(0) // Denormalized count
+
+  // Organization relation
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id])
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime? // Soft delete
+
+  // Relations
+  jobApplications Application[]
+  activities      Activity[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([postedAt])
+  @@index([deletedAt])
+  @@index([title]) // For search
+}
+
+model Application {
+  id          String            @id @default(uuid())
+  status      ApplicationStatus @default(APPLIED)
+
+  // Relations
+  jobId       String
+  job         Job               @relation(fields: [jobId], references: [id])
+
+  candidateId String
+  candidate   Candidate         @relation(fields: [candidateId], references: [id])
+
+  // Application Details
+  resumeUrl   String?
+  coverLetter String?           @db.Text
+
+  // Scoring & Analysis
+  aiScore     Float?            // 0-100 from AI screening
+  manualScore Float?            // Manual score from recruiter
+
+  // Status tracking
+  appliedAt   DateTime          @default(now())
+  screenedAt  DateTime?
+  interviewAt DateTime?
+  offeredAt   DateTime?
+  hiredAt     DateTime?
+  rejectedAt  DateTime?
+
+  // Rejection details
+  rejectionReason String?
+
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  // Relations
+  interviews            Interview[]
+  assessmentSubmissions AssessmentSubmission[]
+  notes                 Note[]
+  activities            Activity[]
+
+  @@unique([jobId, candidateId])
+  @@index([jobId])
+  @@index([candidateId])
+  @@index([status])
+  @@index([appliedAt])
+}
+
+// ============================================================================
+// INTERVIEW SYSTEM
+// ============================================================================
+
+model Interview {
+  id              String          @id @default(uuid())
+
+  // Basic Info
+  type            InterviewType
+  status          InterviewStatus @default(SCHEDULED)
+
+  // Scheduling
+  scheduledAt     DateTime
+  duration        Int             @default(60) // Minutes
+  timezone        String?
+
+  // Meeting
+  meetingLink     String?
+  meetingPassword String?
+  recordingUrl    String?
+
+  // Relations
+  applicationId   String
+  application     Application     @relation(fields: [applicationId], references: [id])
+
+  interviewerId   String
+  interviewer     User            @relation(fields: [interviewerId], references: [id])
+
+  // Notes
+  notes           String?         @db.Text
+
+  // Overall rating (1-5)
+  overallRating   Int?
+
+  // Recommendation
+  recommendation  String?         // "STRONG_YES", "YES", "MAYBE", "NO", "STRONG_NO"
+
+  // Status tracking
+  startedAt       DateTime?
+  completedAt     DateTime?
+  cancelledAt     DateTime?
+  cancellationReason String?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  evaluations     InterviewEvaluation[]
+  aiInsights      AIInsight[]
+  liveSessions    LiveSession[]
+  transcripts     InterviewTranscript[]
+  activities      Activity[]
+
+  @@index([applicationId])
+  @@index([interviewerId])
+  @@index([status])
+  @@index([scheduledAt])
+}
+
+model InterviewEvaluation {
+  id          String   @id @default(uuid())
+
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  evaluatorId String
+  evaluator   User     @relation(fields: [evaluatorId], references: [id])
+
+  // Category ratings (1-5)
+  category    String   // "Technical Skills", "Problem Solving", "Communication"
+  rating      Int      // 1-5
+  notes       String?  @db.Text
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([interviewId])
+  @@index([evaluatorId])
+}
+
+model AIInsight {
+  id          String   @id @default(uuid())
+
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  // AI Scores (0-100)
+  confidenceScore     Int?
+  technicalDepth      Int?
+  communicationScore  Int?
+
+  // Insights (JSON arrays)
+  keyStrengths        Json?  // Array of strings
+  areasToExplore      Json?  // Array of strings
+  redFlags            Json?  // Array of strings
+  suggestedQuestions  Json?  // Array of questions
+
+  // Summary
+  summary             String? @db.Text
+
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([interviewId])
+}
+
+model InterviewTranscript {
+  id          String   @id @default(uuid())
+
+  interviewId String
+  interview   Interview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  // Transcript content (JSON for structured data)
+  content     Json     // [{speaker: "interviewer"|"candidate", text: "...", timestamp: 123}]
+
+  // Metadata
+  language    String   @default("en")
+  duration    Int?     // Seconds
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([interviewId])
+}
+
+// ============================================================================
+// LIVE SESSION (Real-time interview tracking)
+// ============================================================================
+
+model LiveSession {
+  id              String          @id @default(uuid())
+
+  interviewId     String
+  interview       Interview       @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  // Session status
+  isActive        Boolean         @default(true)
+  startedAt       DateTime        @default(now())
+  endedAt         DateTime?
+
+  // Current state (JSON)
+  currentTab      String?         // "resume", "code", "questions", "ai"
+  activeQuestion  String?
+
+  // Video status
+  candidateVideoOn Boolean        @default(true)
+  interviewerVideoOn Boolean      @default(true)
+  candidateMuted  Boolean         @default(false)
+  interviewerMuted Boolean        @default(false)
+  screenSharing   Boolean         @default(false)
+  isRecording     Boolean         @default(false)
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  codeSubmissions   CodeSubmission[]
+  proctoringEvents  ProctoringEvent[]
+  sessionMetrics    SessionMetric[]
+
+  @@index([interviewId])
+  @@index([isActive])
+}
+
+model CodeSubmission {
+  id              String       @id @default(uuid())
+
+  liveSessionId   String
+  liveSession     LiveSession  @relation(fields: [liveSessionId], references: [id], onDelete: Cascade)
+
+  // Code details
+  language        CodingLanguage
+  code            String       @db.Text
+  input           String?      @db.Text
+  output          String?      @db.Text
+
+  // Execution
+  executionTime   Float?       // Milliseconds
+  memoryUsed      Float?       // MB
+  passed          Boolean?
+  testCasesPassed Int?
+  testCasesTotal  Int?
+
+  // AI Analysis
+  codeQualityScore Int?        // 0-100
+  complexity       String?      // "O(n)", "O(n^2)", etc.
+  issues           Json?        // Array of issues found
+
+  submittedAt     DateTime     @default(now())
+
+  @@index([liveSessionId])
+  @@index([submittedAt])
+}
+
+model ProctoringEvent {
+  id              String              @id @default(uuid())
+
+  liveSessionId   String
+  liveSession     LiveSession         @relation(fields: [liveSessionId], references: [id], onDelete: Cascade)
+
+  // Event details
+  type            ProctoringEventType
+  status          ProctoringStatus
+  description     String?
+
+  // Metadata (JSON for flexibility)
+  metadata        Json?               // Additional event data
+
+  // Screenshot/evidence
+  screenshotUrl   String?
+
+  timestamp       DateTime            @default(now())
+
+  @@index([liveSessionId])
+  @@index([type])
+  @@index([status])
+  @@index([timestamp])
+}
+
+model SessionMetric {
+  id              String      @id @default(uuid())
+
+  liveSessionId   String
+  liveSession     LiveSession @relation(fields: [liveSessionId], references: [id], onDelete: Cascade)
+
+  // Metric details
+  metricType      String      // "confidence", "engagement", "technical_depth"
+  value           Float       // Numeric value
+
+  // Additional context
+  context         Json?       // Additional metric context
+
+  timestamp       DateTime    @default(now())
+
+  @@index([liveSessionId])
+  @@index([metricType])
+  @@index([timestamp])
+}
+
+// ============================================================================
+// ASSESSMENT SYSTEM
+// ============================================================================
+
+model Assessment {
+  id          String           @id @default(uuid())
+
+  // Basic Info
+  title       String
+  description String?          @db.Text
+
+  // Configuration
+  duration    Int              // Minutes
+  passingScore Float           // 0-100
+  status      AssessmentStatus @default(DRAFT)
+
+  // Settings
+  shuffleQuestions Boolean      @default(false)
+  showResults     Boolean       @default(true)
+  allowReview     Boolean       @default(false)
+  proctoringEnabled Boolean     @default(true)
+
+  // Instructions
+  instructions String?          @db.Text
+
+  // Organization relation
+  organizationId String
+  organization   Organization   @relation(fields: [organizationId], references: [id])
+
+  // Metadata
+  createdBy   String?
+  tags        Json?            // Array of tags
+
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  deletedAt   DateTime?        // Soft delete
+
+  // Relations
+  sections    AssessmentSection[]
+  submissions AssessmentSubmission[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model AssessmentSection {
+  id            String     @id @default(uuid())
+
+  assessmentId  String
+  assessment    Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  // Section Info
+  title         String
+  description   String?    @db.Text
+
+  // Ordering
+  order         Int        @default(0)
+
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  // Relations
+  questions     Question[]
+
+  @@index([assessmentId])
+  @@index([order])
+}
+
+model Question {
+  id          String            @id @default(uuid())
+
+  sectionId   String
+  section     AssessmentSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  // Question basics
+  type        QuestionType
+  title       String            @db.Text
+  description String?           @db.Text
+
+  // Scoring
+  points      Int               @default(1)
+
+  // Ordering
+  order       Int               @default(0)
+
+  // MCQ specific fields
+  multipleCorrect Boolean?      // Allow multiple answers
+
+  // Coding specific fields
+  language    CodingLanguage?
+  starterCode String?           @db.Text
+  solution    String?           @db.Text
+
+  // Metadata
+  tags        Json?             // Array of tags
+  difficulty  String?           // "easy", "medium", "hard"
+
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  // Relations
+  mcqOptions  MCQOption[]
+  testCases   TestCase[]
+  answers     CandidateAnswer[]
+
+  @@index([sectionId])
+  @@index([type])
+  @@index([order])
+}
+
+model MCQOption {
+  id          String   @id @default(uuid())
+
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  // Option details
+  text        String   @db.Text
+  isCorrect   Boolean  @default(false)
+
+  // Ordering
+  order       Int      @default(0)
+
+  // Explanation (shown after submission)
+  explanation String?  @db.Text
+
+  @@index([questionId])
+  @@index([order])
+}
+
+model TestCase {
+  id          String   @id @default(uuid())
+
+  questionId  String
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  // Test case details
+  input       String   @db.Text
+  expectedOutput String @db.Text
+
+  // Visibility
+  isHidden    Boolean  @default(false) // Hidden test cases
+
+  // Ordering
+  order       Int      @default(0)
+
+  // Metadata
+  description String?
+
+  @@index([questionId])
+  @@index([order])
+}
+
+model AssessmentSubmission {
+  id              String           @id @default(uuid())
+
+  assessmentId    String
+  assessment      Assessment       @relation(fields: [assessmentId], references: [id])
+
+  candidateId     String
+  candidate       Candidate        @relation(fields: [candidateId], references: [id])
+
+  applicationId   String?
+  application     Application?     @relation(fields: [applicationId], references: [id])
+
+  // Submission status
+  status          SubmissionStatus @default(NOT_STARTED)
+
+  // Timing
+  startedAt       DateTime?
+  submittedAt     DateTime?
+  expiresAt       DateTime?
+
+  // Scoring
+  totalScore      Float?           // 0-100
+  pointsEarned    Float?
+  pointsTotal     Float?
+
+  // Proctoring summary
+  proctoringFlags Int              @default(0)
+  suspiciousEvents Json?           // Array of events
+
+  // Results
+  passed          Boolean?
+  percentile      Float?           // Compared to other candidates
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  // Relations
+  answers         CandidateAnswer[]
+
+  @@unique([assessmentId, candidateId])
+  @@index([assessmentId])
+  @@index([candidateId])
+  @@index([applicationId])
+  @@index([status])
+}
+
+model CandidateAnswer {
+  id              String               @id @default(uuid())
+
+  submissionId    String
+  submission      AssessmentSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  questionId      String
+  question        Question             @relation(fields: [questionId], references: [id])
+
+  // Answer content (format depends on question type)
+  answerText      String?              @db.Text    // For text questions
+  selectedOptions Json?                // Array of option IDs for MCQ
+  code            String?              @db.Text    // For coding questions
+
+  // Evaluation
+  isCorrect       Boolean?
+  pointsEarned    Float?
+
+  // Coding question specific
+  executionOutput String?              @db.Text
+  testCasesPassed Int?
+  testCasesTotal  Int?
+
+  // Timing
+  timeSpent       Int?                 // Seconds
+
+  submittedAt     DateTime             @default(now())
+
+  @@index([submissionId])
+  @@index([questionId])
+}
+
+// ============================================================================
+// EMPLOYEE / ALUMNI
+// ============================================================================
+
+model Employee {
+  id              String   @id @default(uuid())
+
+  // Basic Info (from hired candidate)
+  firstName       String
+  lastName        String
+  email           String
+  phone           String?
+  profileImage    String?
+
+  // Employment Details
+  department      String?
+  position        String
+  employeeId      String?  // Company employee ID
+
+  // Hire details
+  hiredDate       DateTime
+  applicationId   String?  // Reference to original application
+
+  // Skills
+  skills          Json?    // Array of skills
+
+  // Referral tracking
+  referralCount   Int      @default(0)
+
+  // Status
+  isActive        Boolean  @default(true)
+  leftDate        DateTime?
+
+  // Organization relation
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  referrals       Referral[]
+
+  @@unique([email, organizationId])
+  @@index([organizationId])
+  @@index([isActive])
+  @@index([hiredDate])
+}
+
+model Referral {
+  id              String   @id @default(uuid())
+
+  // Referrer
+  referrerId      String
+  referrer        Employee @relation(fields: [referrerId], references: [id])
+
+  // Referred candidate
+  candidateEmail  String
+  candidateName   String
+  candidatePhone  String?
+
+  // Job reference
+  jobId           String?
+  jobTitle        String
+
+  // Status tracking
+  status          String   // "pending", "hired", "rejected"
+  appliedAt       DateTime?
+  hiredAt         DateTime?
+
+  // Notes
+  notes           String?  @db.Text
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([referrerId])
+  @@index([status])
+}
+
+// ============================================================================
+// NOTES & ACTIVITY
+// ============================================================================
+
+model Note {
+  id          String    @id @default(uuid())
+
+  // Note content
+  content     String    @db.Text
+
+  // Relations (polymorphic - can be on candidate or application)
+  candidateId String?
+  candidate   Candidate? @relation(fields: [candidateId], references: [id])
+
+  applicationId String?
+  application   Application? @relation(fields: [applicationId], references: [id])
+
+  // Author
+  authorId    String
+  author      User      @relation(fields: [authorId], references: [id])
+
+  // Visibility
+  isPrivate   Boolean   @default(false)
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([candidateId])
+  @@index([applicationId])
+  @@index([authorId])
+  @@index([createdAt])
+}
+
+model Activity {
+  id              String       @id @default(uuid())
+
+  // Activity type and description
+  type            ActivityType
+  description     String
+
+  // Metadata (JSON for flexibility)
+  metadata        Json?
+
+  // Relations (polymorphic)
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  candidateId     String?
+  candidate       Candidate?   @relation(fields: [candidateId], references: [id])
+
+  applicationId   String?
+  application     Application? @relation(fields: [applicationId], references: [id])
+
+  interviewId     String?
+  interview       Interview?   @relation(fields: [interviewId], references: [id])
+
+  jobId           String?
+  job             Job?         @relation(fields: [jobId], references: [id])
+
+  // Actor
+  actorId         String?
+  actor           User?        @relation(fields: [actorId], references: [id])
+
+  timestamp       DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([candidateId])
+  @@index([applicationId])
+  @@index([interviewId])
+  @@index([jobId])
+  @@index([type])
+  @@index([timestamp])
+}
+
+// ============================================================================
+// SETTINGS & CONFIG
+// ============================================================================
+
+model NotificationPreference {
+  id              String           @id @default(uuid())
+
+  userId          String
+  user            User             @relation(fields: [userId], references: [id])
+
+  // Notification types
+  type            NotificationType
+
+  // Channels
+  emailEnabled    Boolean          @default(true)
+  smsEnabled      Boolean          @default(false)
+  pushEnabled     Boolean          @default(true)
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@unique([userId, type])
+  @@index([userId])
+}
+
+model IntegrationConfig {
+  id              String          @id @default(uuid())
+
+  organizationId  String
+  organization    Organization    @relation(fields: [organizationId], references: [id])
+
+  // Integration details
+  type            IntegrationType
+  name            String          // "Gmail", "Zoom", "Slack", etc.
+
+  // Configuration (encrypted)
+  config          Json            // API keys, tokens, settings
+
+  // Status
+  isActive        Boolean         @default(true)
+  lastSyncAt      DateTime?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@unique([organizationId, type, name])
+  @@index([organizationId])
+  @@index([type])
+}
