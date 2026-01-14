@@ -1,0 +1,39 @@
+# .gitignore for HireNow
+
+# Explicit absolute path requested by user (Windows path)
+D:\Project\HireNow\HIRENOW\web\node_modules
+
+# Node modules (repo-relative and web workspace)
+/node_modules/
+/web/node_modules/
+
+# Next.js
+/.next/
+/web/.next/
+/out/
+/web/out/
+
+# Build / production
+/build
+/web/build
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Env
+.env*
+/web/.env*
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# TypeScript
+*.tsbuildinfo
+
+# Misc
+/.vercel
+/web/.vercel
